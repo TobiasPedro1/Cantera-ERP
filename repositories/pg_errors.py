@@ -3,6 +3,7 @@ Mapeamento de exceções do PostgreSQL / psycopg2 para a hierarquia de domínio 
 """
 from contextlib import contextmanager
 from typing import Iterator
+import sqlite3
 import psycopg2
 from services.exceptions import ConflictError, NotFoundError, ValidationError, CanteraError
 
@@ -11,6 +12,17 @@ from services.exceptions import ConflictError, NotFoundError, ValidationError, C
 def handle_db_errors(entity_name: str = "Registro") -> Iterator[None]:
     try:
         yield
+    except sqlite3.IntegrityError as e:
+        msg = str(e).strip()
+        msg_upper = msg.upper()
+        if "UNIQUE" in msg_upper:
+            raise ConflictError(f"{entity_name} já existe com esses dados identificadores ({msg}).") from e
+        elif "FOREIGN KEY" in msg_upper:
+            raise NotFoundError(f"Referência inválida ou não encontrada em {entity_name} ({msg}).") from e
+        elif "CHECK" in msg_upper:
+            raise ValidationError(f"Restrição de integridade violada em {entity_name} ({msg}).") from e
+        else:
+            raise ConflictError(f"Erro de integridade de dados ao processar {entity_name}: {msg}") from e
     except psycopg2.IntegrityError as e:
         pgcode = getattr(e, "pgcode", None)
         diag = getattr(e, "diag", None)
@@ -25,5 +37,5 @@ def handle_db_errors(entity_name: str = "Registro") -> Iterator[None]:
             raise ValidationError(f"Restrição de integridade violada em {entity_name} ({constraint_name or msg}).") from e
         else:
             raise ValidationError(f"Erro de integridade de dados ao processar {entity_name}: {msg}") from e
-    except psycopg2.Error as e:
+    except (psycopg2.Error, sqlite3.Error) as e:
         raise CanteraError(f"Erro de banco de dados em {entity_name}: {e}") from e
