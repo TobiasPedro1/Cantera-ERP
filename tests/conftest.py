@@ -461,3 +461,18 @@ def actor_financeiro() -> Mapping[str, Any]:
         "email": "financeiro@cantera.com",
         "perfil": "FINANCEIRO",
     }
+
+
+@pytest.fixture
+def admin_actor(actor_admin):
+    return actor_admin
+
+
+@pytest.fixture
+def encarregado_actor(actor_encarregado):
+    return actor_encarregado
+
+
+@pytest.fixture
+def financeiro_actor(actor_financeiro):
+    return actor_financeiro
