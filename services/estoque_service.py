@@ -490,83 +490,27 @@ def receber_pedido_compra(
     cur: Optional[Any] = None,
 ) -> dict[str, Any]:
     """
-    RN10: Confirmar recebimento de pedido de compra (status ABERTO -> RECEBIDO)
-    executando em uma única transação:
-    1. Valida pedido ABERTO com >= 1 item.
-    2. Atualiza pedidos_compra.status = 'RECEBIDO'.
-    3. Para cada item: chama `registrar_entrada_compra_tx`.
-    4. Se valor_total > 0, gera lançamento financeiro externo pendente via `financeiro_service.criar_lancamento_tx`.
+    RN10 (fachada compatível): Delega o recebimento atômico do pedido de compra
+    para `compras_service.receber_pedido_compra`, mantendo a restrição ao perfil
+    ENGENHEIRO_ADMIN nesta interface legada.
     """
     assert_roles(actor, PerfilUsuario.ENGENHEIRO_ADMIN)
-    usuario_id = get_actor_id(actor)
+    from services import compras_service
 
-    with transaction(cur) as c:
-        pedido = compras_repo.buscar_pedido_compra_com_lock(c, pedido_id)
-        if not pedido:
-            raise NotFoundError(f"Pedido de compra #{pedido_id} não encontrado.")
-
-        if pedido["status"] != "ABERTO":
-            raise ConflictError(f"Pedido #{pedido_id} não pode ser recebido porque seu status é '{pedido['status']}'.")
-
-        itens = compras_repo.listar_itens_pedido(c, pedido_id)
-        if not itens:
-            raise ValidationError(f"Pedido #{pedido_id} não possui itens para receber.")
-
-        obra_id = pedido["obra_id"]
-        valor_total_pedido = to_money(pedido["valor_total"], "Valor total do pedido")
-
-        # RFC-00 G8: Revalidação de consistência entre itens e valor_total do pedido
-        total_itens = sum(
-            (to_money(it["subtotal"]) for it in itens),
-            Decimal("0.00"),
+    hoje = date.today()
+    dt_venc = (
+        financeiro_service.parse_date(
+            data_vencimento_financeiro, "Data de vencimento", required=False
         )
-        if abs(total_itens - valor_total_pedido) > Decimal("0.05"):
-            raise ValidationError(
-                f"Valor total do pedido (R$ {valor_total_pedido}) diverge da soma dos itens (R$ {total_itens})."
-            )
-
-        compras_repo.atualizar_status_pedido_compra(c, pedido_id, "RECEBIDO")
-
-        # RFC-00 G2: Ordenar itens por insumo_id ASC para locks determinísticos
-        itens_ordenados = sorted(itens, key=lambda it: it["insumo_id"])
-
-        for item in itens_ordenados:
-            registrar_entrada_compra_tx(
-                c,
-                obra_id=obra_id,
-                insumo_id=item["insumo_id"],
-                quantidade=item["quantidade"],
-                preco_unitario=item["preco_unitario"],
-                pedido_compra_id=pedido_id,
-                usuario_id=usuario_id,
-            )
-
-        if valor_total_pedido > Decimal("0.00"):
-            hoje = date.today()
-            vencimento = (
-                financeiro_service.parse_date(
-                    data_vencimento_financeiro, "Data de vencimento", required=False
-                )
-                or hoje
-            )
-            financeiro_service.criar_lancamento_tx(
-                c,
-                obra_id=obra_id,
-                tipo="DESPESA",
-                natureza="EXTERNO",
-                categoria="COMPRA_MATERIAL",
-                descricao=f"Compra de materiais - Pedido #{pedido_id}",
-                valor=valor_total_pedido,
-                data_competencia=hoje,
-                data_vencimento=vencimento,
-                usuario_id=usuario_id,
-                status="PENDENTE",
-                data_pagamento=None,
-                origem_tabela="pedidos_compra",
-                origem_id=pedido_id,
-            )
-
-        return compras_repo.buscar_pedido_compra_por_id(c, pedido_id)
+        or hoje
+    )
+    return compras_service.receber_pedido_compra(
+        pedido_compra_id=pedido_id,
+        data_recebimento=hoje,
+        data_vencimento=dt_venc,
+        actor=actor,
+        cur=cur,
+    )
 
 
 # ==============================================================================
