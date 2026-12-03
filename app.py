@@ -1,34 +1,75 @@
+"""Entrypoint do Cantera ERP — Autenticação Google e navegação dinâmica por perfil."""
+
 import streamlit as st
 
 from config.auth import require_auth
-from config.database import fetch_all
+from ui.theme import apply_theme
 
 st.set_page_config(
-    page_title="Cantera",
+    page_title="Cantera ERP — Gestão de Obras",
     page_icon="🏗️",
     layout="wide",
+    initial_sidebar_state="expanded",
 )
 
-usuario = require_auth()
+apply_theme()
+actor = require_auth()
+perfil = actor["perfil"]
 
-st.title("ERP de Gestão de Obras — Validação de Ambiente")
-st.success(f"Conectado como **{usuario['nome']}** (`{usuario['perfil']}`)")
+p_home = st.Page("views/visao_geral.py", title="Visão Geral", icon="🏠", default=True)
+p_cadastros = st.Page(
+    "views/cadastros_planejamento.py",
+    title="Cadastros & Planejamento",
+    icon="📋",
+)
+p_comercial = st.Page(
+    "views/comercial_medicoes.py",
+    title="Comercial & Medições",
+    icon="📑",
+)
+p_compras = st.Page(
+    "views/compras_requisicoes.py",
+    title="Compras & Requisições",
+    icon="🛒",
+)
+p_estoque = st.Page(
+    "views/estoque_transferencias.py",
+    title="Estoque & Transferências",
+    icon="📦",
+)
+p_operacional = st.Page(
+    "views/operacional_diario.py",
+    title="Diário Operacional",
+    icon="👷",
+)
+p_financeiro = st.Page(
+    "views/financeiro.py",
+    title="Financeiro",
+    icon="💰",
+)
 
-col1, col2 = st.columns(2)
+if perfil == "ENGENHEIRO_ADMIN":
+    nav_pages = {
+        "Início": [p_home],
+        "Planejamento & Comercial": [p_cadastros, p_comercial],
+        "Suprimentos & Campo": [p_compras, p_estoque, p_operacional],
+        "Controladoria": [p_financeiro],
+    }
+elif perfil == "ENCARREGADO":
+    nav_pages = {
+        "Início": [p_home],
+        "Consulta & Campo": [p_cadastros, p_compras, p_estoque, p_operacional],
+    }
+elif perfil == "FINANCEIRO":
+    nav_pages = {
+        "Início": [p_home],
+        "Gestão & Controladoria": [p_cadastros, p_comercial, p_compras, p_estoque, p_financeiro],
+    }
+else:
+    nav_pages = {"Início": [p_home]}
 
-with col1:
-    st.subheader("Sessão Autenticada")
-    st.json(usuario)
+with st.sidebar:
+    st.caption("Cantera ERP • Gestão por Centro de Custo")
 
-with col2:
-    st.subheader("Tabelas no Supabase (PostgreSQL)")
-    tabelas = fetch_all(
-        """
-        SELECT table_name
-        FROM information_schema.tables
-        WHERE table_schema = 'public'
-        ORDER BY table_name;
-        """
-    )
-    st.metric("Total de tabelas encontradas", len(tabelas))
-    st.dataframe(tabelas, use_container_width=True, hide_index=True)
+pg = st.navigation(nav_pages)
+pg.run()
