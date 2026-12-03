@@ -1,34 +1,31 @@
 import streamlit as st
 
 from config.auth import require_auth
-from config.database import fetch_all
+from ui.styles import apply_global_styles
 
 st.set_page_config(
     page_title="Cantera",
-    page_icon="🏗️",
     layout="wide",
+    initial_sidebar_state="expanded",
 )
 
-usuario = require_auth()
+apply_global_styles()
+require_auth()
 
-st.title("ERP de Gestão de Obras — Validação de Ambiente")
-st.success(f"Conectado como **{usuario['nome']}** (`{usuario['perfil']}`)")
+pages = {
+    "Visão geral": [
+        st.Page("views/bi_dashboard.py", title="Visão geral", icon=":material/dashboard:", default=True),
+    ],
+    "Operação": [
+        st.Page("views/operacional.py", title="Operacional", icon=":material/engineering:"),
+        st.Page("views/compras.py", title="Compras", icon=":material/shopping_cart:"),
+        st.Page("views/estoque.py", title="Estoque", icon=":material/inventory_2:"),
+        st.Page("views/comercial.py", title="Comercial", icon=":material/handshake:"),
+        st.Page("views/financeiro.py", title="Financeiro", icon=":material/account_balance_wallet:"),
+    ],
+    "Configuração": [
+        st.Page("views/cadastros.py", title="Cadastros", icon=":material/database:"),
+    ],
+}
 
-col1, col2 = st.columns(2)
-
-with col1:
-    st.subheader("Sessão Autenticada")
-    st.json(usuario)
-
-with col2:
-    st.subheader("Tabelas no Supabase (PostgreSQL)")
-    tabelas = fetch_all(
-        """
-        SELECT table_name
-        FROM information_schema.tables
-        WHERE table_schema = 'public'
-        ORDER BY table_name;
-        """
-    )
-    st.metric("Total de tabelas encontradas", len(tabelas))
-    st.dataframe(tabelas, use_container_width=True, hide_index=True)
+st.navigation(pages, position="sidebar").run()
