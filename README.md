@@ -1,6 +1,6 @@
 # Cantera ERP — Gestão de Obras e Engenharia Civil
 
-O **Cantera ERP** é um sistema integrado de gestão para construtoras e empresas de engenharia civil de pequeno a médio porte que executam múltiplas obras simultaneamente, desenvolvido para a disciplina **Sistemas de Informação e Tecnologias (UFAPE — 2026.2)**.
+O **Cantera ERP** é um sistema integrado de gestão para construtoras e empresas de engenharia civil de pequeno a médio porte que executam múltiplas obras simultaneamente
 
 ## Principais Conceitos e Funcionalidades
 
@@ -31,7 +31,7 @@ Cantera-ERP/
 ├── requirements.txt              # Dependências Python
 ├── .streamlit/
 │   ├── config.toml               # Tema e configurações públicas do Streamlit
-│   └── secrets.toml.example      # Modelo de credenciais locais (NÃO commitar secrets.toml)
+│   └── secrets.toml.example      # Modelo de credenciais locais
 ├── config/
 │   ├── auth.py                   # Login Google, sincronização de usuário e RBAC
 │   └── database.py               # Pool PostgreSQL (Supabase) e context manager transacional
@@ -162,10 +162,3 @@ pytest
 ```
 
 ---
-
-## Deploy no Streamlit Community Cloud
-
-1. Suba o repositório para o GitHub (sem `.streamlit/secrets.toml`).
-2. Crie um novo app no [Streamlit Community Cloud](https://share.streamlit.io/) apontando para `app.py`.
-3. Nas configurações do app (**Settings → Secrets**), cole o mesmo conteúdo do `secrets.toml` atualizando `redirect_uri` para `https://<seu-app>.streamlit.app/oauth2callback`.
-4. Adicione a URL de callback de produção nas **URIs de redirecionamento autorizados** do Google Cloud Console.
