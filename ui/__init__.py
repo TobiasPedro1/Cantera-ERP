@@ -1,1 +1,1 @@
-"""Shared interface primitives for the Cantera application."""
+"""Módulo de utilitários e tema da interface Cantera ERP."""

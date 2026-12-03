@@ -1,0 +1,39 @@
+name: Keep Alive (Supabase + Streamlit)
+
+on:
+  schedule:
+    # Executa todos os dias às 09:00 (horário de Brasília / 12:00 UTC)
+    - cron: "0 12 * * *"
+  workflow_dispatch: # Permite rodar manualmente pela aba Actions para testar
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Ping no Banco Supabase (SELECT 1)
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          python3 -m pip install --quiet psycopg2-binary
+          python3 - << 'EOF'
+          import os
+          import psycopg2
+
+          conn = psycopg2.connect(os.environ["DATABASE_URL"])
+          with conn.cursor() as cur:
+              cur.execute("SELECT 1;")
+              print("Supabase OK:", cur.fetchone())
+          conn.close()
+          EOF
+
+      - name: Ping na Aplicação Streamlit
+        env:
+          APP_URL: ${{ secrets.STREAMLIT_APP_URL }}
+        run: |
+          if [ -z "$APP_URL" ]; then
+            echo "STREAMLIT_APP_URL ainda não configurada; pulando ping do Streamlit."
+            exit 0
+          fi
+          curl -fsSL -o /dev/null -w "Streamlit HTTP %{http_code}\n" "$APP_URL"
+          curl -fsSL -o /dev/null -w "Streamlit Health %{http_code}\n" "${APP_URL%/}/_stcore/health"

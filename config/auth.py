@@ -3,18 +3,8 @@ from typing import Any
 import streamlit as st
 
 from config.database import fetch_one
-from ui.components import render_brand
 
 PERFIS_VALIDOS = ("ENGENHEIRO_ADMIN", "ENCARREGADO", "FINANCEIRO")
-
-
-def _auth_is_configured() -> bool:
-    try:
-        auth = st.secrets.get("auth", {})
-        required = ("redirect_uri", "cookie_secret", "client_id", "client_secret", "server_metadata_url")
-        return all(auth.get(key) for key in required)
-    except Exception:
-        return False
 
 
 def _get_admin_emails() -> set[str]:
@@ -48,44 +38,35 @@ def _sync_usuario_google(email: str, nome: str) -> dict[str, Any]:
     return usuario
 
 
-def require_auth() -> dict[str, Any]:
+def require_auth(render_sidebar: bool = True) -> dict[str, Any]:
     """
     Deve ser chamado no topo de toda página.
     Bloqueia o acesso enquanto o usuário não fizer login com Google e retorna o usuário atual.
     """
-    is_logged_in = getattr(st.user, "is_logged_in", False)
-    if not is_logged_in:
-        auth_configured = _auth_is_configured()
+    if not st.user.is_logged_in:
         st.markdown(
             """
-            <div class="cantera-login">
-                <div class="cantera-login__mark">C</div>
-                <h1>Gestão de obras, sem pontos cegos.</h1>
-                <p>
-                    Centralize custos, compras, estoque e avanço físico em uma
-                    operação clara, segura e orientada por dados.
-                </p>
+            <style>[data-testid="stSidebar"] { display: none; }</style>
+            <div style="max-width:460px;margin:4rem auto 1.5rem auto;padding:2rem;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:12px;box-shadow:0 4px 12px rgba(15,23,42,0.05);text-align:center;">
+                <div style="font-size:2.25rem;margin-bottom:0.5rem;">🏗️</div>
+                <h1 style="font-size:1.5rem;font-weight:700;color:#0F172A;margin:0 0 0.35rem 0;">Cantera ERP</h1>
+                <p style="font-size:0.92rem;color:#475569;margin:0 0 1.25rem 0;">Gestão de Obras e Engenharia Civil por Centro de Custo</p>
             </div>
             """,
             unsafe_allow_html=True,
         )
-        _, center, _ = st.columns([1, 1.5, 1])
-        with center:
+        col_l, col_c, col_r = st.columns([1, 1.4, 1])
+        with col_c:
+            st.info("Faça login com sua conta Google corporativa para acessar o sistema.")
+            auth_cfg = st.secrets.get("auth", {})
+            login_args = ("google",) if "google" in auth_cfg else ()
             st.button(
                 "Entrar com Google",
                 type="primary",
                 on_click=st.login,
-                args=("google",),
+                args=login_args,
                 use_container_width=True,
-                disabled=not auth_configured,
             )
-            if auth_configured:
-                st.caption("Acesso restrito a usuários autorizados pela sua organização.")
-            else:
-                st.info(
-                    "A autenticação ainda não foi configurada neste ambiente. "
-                    "Adicione as credenciais OAuth do Google aos segredos do Streamlit."
-                )
         st.stop()
 
     email = st.user.email
@@ -103,7 +84,8 @@ def require_auth() -> dict[str, Any]:
         st.button("Sair", on_click=_logout)
         st.stop()
 
-    _render_sidebar_user_panel(cached)
+    if render_sidebar:
+        _render_sidebar_user_panel(cached)
     return get_current_user()
 
 
@@ -115,14 +97,6 @@ def _logout() -> None:
 
 def _render_sidebar_user_panel(usuario_db: dict[str, Any]) -> None:
     with st.sidebar:
-        render_brand()
-        st.caption("CONTEXTO ATUAL")
-        st.selectbox(
-            "Obra",
-            ["Todas as obras"],
-            help="As obras disponíveis serão carregadas conforme as permissões do usuário.",
-        )
-        st.divider()
         st.markdown(f"**{usuario_db['nome']}**")
         st.caption(usuario_db["email"])
 
@@ -132,12 +106,13 @@ def _render_sidebar_user_panel(usuario_db: dict[str, Any]) -> None:
                 "Perfil em visualização",
                 options=PERFIS_VALIDOS,
                 index=PERFIS_VALIDOS.index(perfil_atual),
-                help="Disponível apenas para administradores durante testes.",
+                help="Disponível apenas para ENGENHEIRO_ADMIN para testes e demonstração.",
             )
         else:
-            st.caption(f"Perfil: {usuario_db['perfil'].replace('_', ' ').title()}")
+            st.caption(f"Perfil: `{usuario_db['perfil']}`")
 
-        st.button("Sair da conta", on_click=_logout, use_container_width=True)
+        st.button("Sair", on_click=_logout, use_container_width=True)
+        st.divider()
 
 
 def get_current_user() -> dict[str, Any]:
@@ -165,9 +140,9 @@ def get_current_user() -> dict[str, Any]:
     }
 
 
-def require_roles(*allowed_roles: str) -> dict[str, Any]:
+def require_roles(*allowed_roles: str, render_sidebar: bool = True) -> dict[str, Any]:
     """Restringe uma página ou ação a perfis específicos."""
-    user = require_auth()
+    user = require_auth(render_sidebar=render_sidebar)
     if user["perfil"] not in allowed_roles:
         st.warning(
             f"Acesso restrito. Esta funcionalidade exige um dos perfis: {', '.join(allowed_roles)}."

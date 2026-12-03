@@ -24,16 +24,23 @@ def set_test_connection_provider(provider: Optional[Callable[[], Any]]) -> None:
     _CUSTOM_CONNECTION_PROVIDER = provider
 
 
+def _normalize_dsn(url: str) -> str:
+    for prefix in ("postgresql+psycopg2://", "postgres+psycopg2://", "postgresql+psycopg://"):
+        if url.startswith(prefix):
+            return "postgresql://" + url[len(prefix):]
+    return url
+
+
 def _get_database_url() -> str:
     # 1. Environment variable priority (RFC-00 G3)
     env_url = os.getenv("DATABASE_URL")
     if env_url:
-        return env_url
+        return _normalize_dsn(env_url)
 
     # 2. Streamlit secrets fallback
     if HAS_STREAMLIT and hasattr(st, "secrets"):
         try:
-            return st.secrets["database"]["url"]
+            return _normalize_dsn(st.secrets["database"]["url"])
         except Exception:
             pass
 
