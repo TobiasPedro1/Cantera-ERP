@@ -1,10 +1,41 @@
+"""Autenticação Google, contexto operacional da sidebar e RBAC do Cantera ERP."""
+
+from __future__ import annotations
+
+import html
 from typing import Any
 
 import streamlit as st
 
 from config.database import fetch_one
+from ui.helpers import ACTIVE_OBRA_KEY, get_active_obra_id, render_html, set_active_obra_id
 
 PERFIS_VALIDOS = ("ENGENHEIRO_ADMIN", "ENCARREGADO", "FINANCEIRO")
+
+_PERFIL_LABEL = {
+    "ENGENHEIRO_ADMIN": "Engenheiro Admin",
+    "ENCARREGADO": "Encarregado",
+    "FINANCEIRO": "Financeiro",
+}
+
+
+def _auth_is_configured() -> bool:
+    try:
+        auth = st.secrets.get("auth", {})
+        required = ("redirect_uri", "cookie_secret", "client_id", "client_secret", "server_metadata_url")
+        return all(auth.get(key) for key in required)
+    except Exception:
+        return False
+
+
+def _get_environment_label() -> str:
+    try:
+        env = st.secrets.get("app", {}).get("environment")
+        if env:
+            return str(env).strip()
+    except Exception:
+        pass
+    return "Operação"
 
 
 def _get_admin_emails() -> set[str]:
@@ -38,27 +69,37 @@ def _sync_usuario_google(email: str, nome: str) -> dict[str, Any]:
     return usuario
 
 
+@st.cache_data(ttl=30, show_spinner=False)
+def _load_obras_for_sidebar(actor_id: str, actor_perfil: str) -> list[dict[str, Any]]:
+    from services import cadastros_service
+
+    actor_stub = {"id": actor_id, "perfil": actor_perfil}
+    return cadastros_service.listar_obras(actor=actor_stub)
+
+
 def require_auth(render_sidebar: bool = True) -> dict[str, Any]:
     """
     Deve ser chamado no topo de toda página.
     Bloqueia o acesso enquanto o usuário não fizer login com Google e retorna o usuário atual.
     """
-    if not st.user.is_logged_in:
+    is_logged_in = getattr(st.user, "is_logged_in", False)
+    if not is_logged_in:
+        auth_configured = _auth_is_configured()
         st.markdown(
-            """
-            <style>[data-testid="stSidebar"] { display: none; }</style>
-            <div style="max-width:460px;margin:4rem auto 1.5rem auto;padding:2rem;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:12px;box-shadow:0 4px 12px rgba(15,23,42,0.05);text-align:center;">
-                <div style="font-size:2.25rem;margin-bottom:0.5rem;">🏗️</div>
-                <h1 style="font-size:1.5rem;font-weight:700;color:#0F172A;margin:0 0 0.35rem 0;">Cantera ERP</h1>
-                <p style="font-size:0.92rem;color:#475569;margin:0 0 1.25rem 0;">Gestão de Obras e Engenharia Civil por Centro de Custo</p>
-            </div>
-            """,
+            '<style>[data-testid="stSidebar"] { display: none; }</style>',
             unsafe_allow_html=True,
         )
-        col_l, col_c, col_r = st.columns([1, 1.4, 1])
+        render_html(
+            '<div class="cantera-login">'
+            '<div class="cantera-login__mark">C</div>'
+            "<h1>Cantera ERP</h1>"
+            "<p>Precisão operacional para a gestão de obras. "
+            "Controle custos, suprimentos, estoque e medições por centro de custo.</p>"
+            "</div>"
+        )
+        _, col_c, _ = st.columns([1, 1.35, 1])
         with col_c:
-            st.info("Faça login com sua conta Google corporativa para acessar o sistema.")
-            auth_cfg = st.secrets.get("auth", {})
+            auth_cfg = st.secrets.get("auth", {}) if auth_configured else {}
             login_args = ("google",) if "google" in auth_cfg else ()
             st.button(
                 "Entrar com Google",
@@ -66,13 +107,20 @@ def require_auth(render_sidebar: bool = True) -> dict[str, Any]:
                 on_click=st.login,
                 args=login_args,
                 use_container_width=True,
+                disabled=not auth_configured,
             )
+            if auth_configured:
+                st.caption("Acesso restrito a contas corporativas autorizadas pela organização.")
+            else:
+                st.info(
+                    "Autenticação Google ainda não configurada neste ambiente. "
+                    "Configure as chaves em `.streamlit/secrets.toml` para habilitar o acesso."
+                )
         st.stop()
 
     email = st.user.email
     nome = st.user.name or email.split("@")[0]
 
-    # Evita consultar o banco a cada rerun mantendo o usuário em sessão
     cached = st.session_state.get("usuario_db")
     if not cached or cached.get("email") != email.strip().lower():
         cached = _sync_usuario_google(email=email, nome=nome)
@@ -80,39 +128,101 @@ def require_auth(render_sidebar: bool = True) -> dict[str, Any]:
         st.session_state["perfil_simulado"] = cached["perfil"]
 
     if not cached["ativo"]:
-        st.error("Seu usuário está inativo. Contate o engenheiro responsável.")
+        st.error("Seu usuário está inativo. Contate o engenheiro responsável pela obra.")
         st.button("Sair", on_click=_logout)
         st.stop()
 
+    user = get_current_user()
     if render_sidebar:
-        _render_sidebar_user_panel(cached)
-    return get_current_user()
+        render_sidebar_context(user)
+        render_sidebar_user_panel(user)
+    return user
 
 
 def _logout() -> None:
     st.session_state.pop("usuario_db", None)
     st.session_state.pop("perfil_simulado", None)
+    st.session_state.pop(ACTIVE_OBRA_KEY, None)
     st.logout()
 
 
-def _render_sidebar_user_panel(usuario_db: dict[str, Any]) -> None:
+def render_sidebar_context(actor: dict[str, Any]) -> None:
+    """Renderiza a marca Cantera, ambiente e seletor persistente de obra ativa no topo da sidebar."""
+    env_label = html.escape(_get_environment_label())
     with st.sidebar:
-        st.markdown(f"**{usuario_db['nome']}**")
-        st.caption(usuario_db["email"])
+        render_html(
+            '<div class="cantera-brand">'
+            '<div class="cantera-brand__row">'
+            '<div class="cantera-brand__mark">'
+            '<span class="cantera-brand__logo">C</span>'
+            '<span class="cantera-brand__name">Cantera</span>'
+            "</div>"
+            f'<span class="cantera-env-pill">{env_label}</span>'
+            "</div>"
+            '<div class="cantera-brand__sub">Gestão operacional de obras</div>'
+            "</div>"
+        )
 
-        if usuario_db["perfil"] == "ENGENHEIRO_ADMIN":
-            perfil_atual = st.session_state.get("perfil_simulado", usuario_db["perfil"])
+        obra_options: dict[str, int | None] = {"Todas as obras": None}
+        try:
+            obras = _load_obras_for_sidebar(actor["id"], actor["perfil"])
+            for obra in obras:
+                obra_options[f"#{obra['id']} — {obra['nome']}"] = int(obra["id"])
+        except Exception:
+            obras = []
+
+        active_id = get_active_obra_id()
+        labels = list(obra_options.keys())
+        default_idx = 0
+        if active_id is not None:
+            for idx, val in enumerate(obra_options.values()):
+                if val == active_id:
+                    default_idx = idx
+                    break
+
+        selected_lbl = st.selectbox(
+            "Obra ativa (contexto)",
+            options=labels,
+            index=default_idx,
+            key="sidebar_obra_ativa_select",
+            help="Define a obra padrão pré-selecionada nos filtros e lançamentos dos módulos.",
+        )
+        set_active_obra_id(obra_options[selected_lbl])
+        st.divider()
+
+
+def render_sidebar_user_panel(actor: dict[str, Any]) -> None:
+    """Renderiza dados discretos do usuário autenticado, ferramenta administrativa de perfil e logout."""
+    perfil_real = actor.get("perfil_real", actor["perfil"])
+    perfil_efetivo = actor["perfil"]
+    perfil_texto = _PERFIL_LABEL.get(perfil_efetivo, perfil_efetivo)
+
+    with st.sidebar:
+        st.divider()
+        render_html(
+            '<div class="cantera-user-card">'
+            f'<div class="cantera-user-card__name">{html.escape(actor["nome"])}</div>'
+            f'<div class="cantera-user-card__email">{html.escape(actor["email"])}</div>'
+            f'<div class="cantera-user-card__role">{html.escape(perfil_texto)}</div>'
+            "</div>"
+        )
+
+        if perfil_real == "ENGENHEIRO_ADMIN":
+            render_html(
+                '<div class="cantera-admin-tool">'
+                '<div class="cantera-admin-tool__label">Administração • Simulação de perfil</div>'
+                "</div>"
+            )
+            perfil_atual = st.session_state.get("perfil_simulado", perfil_real)
             st.session_state["perfil_simulado"] = st.selectbox(
-                "Perfil em visualização",
+                "Visualizar sistema como",
                 options=PERFIS_VALIDOS,
                 index=PERFIS_VALIDOS.index(perfil_atual),
-                help="Disponível apenas para ENGENHEIRO_ADMIN para testes e demonstração.",
+                format_func=lambda p: _PERFIL_LABEL.get(p, p),
+                help="Ferramenta administrativa exclusiva do Engenheiro Admin para validar permissões.",
             )
-        else:
-            st.caption(f"Perfil: `{usuario_db['perfil']}`")
 
-        st.button("Sair", on_click=_logout, use_container_width=True)
-        st.divider()
+        st.button("Sair da conta", on_click=_logout, use_container_width=True)
 
 
 def get_current_user() -> dict[str, Any]:
@@ -145,7 +255,8 @@ def require_roles(*allowed_roles: str, render_sidebar: bool = True) -> dict[str,
     user = require_auth(render_sidebar=render_sidebar)
     if user["perfil"] not in allowed_roles:
         st.warning(
-            f"Acesso restrito. Esta funcionalidade exige um dos perfis: {', '.join(allowed_roles)}."
+            "Acesso restrito ao seu perfil atual. "
+            f"Esta área exige permissão de: {', '.join(_PERFIL_LABEL.get(r, r) for r in allowed_roles)}."
         )
         st.stop()
     return user

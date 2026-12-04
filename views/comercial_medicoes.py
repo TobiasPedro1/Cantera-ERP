@@ -1,4 +1,4 @@
-"""F2 — Comercial, Contratos e Medições."""
+"""Comercial, Contratos e Medições."""
 
 from __future__ import annotations
 
@@ -12,34 +12,57 @@ from config.auth import require_roles
 from services import cadastros_service, comercial_service
 from services.exceptions import CanteraError
 from ui.helpers import (
+    clean_msg,
     empty_state,
     fmt_brl,
     fmt_date,
     fmt_pct,
+    get_active_obra_id,
     map_status_variant,
     page_header,
+    paginate_records,
+    num_html,
     render_badge,
+    render_html,
+    render_density_toggle,
+    render_filter_chips,
+    render_structured_error,
+    resolve_obra_default_index,
     run_action,
+    section_label,
 )
 
 actor = require_roles("ENGENHEIRO_ADMIN", "FINANCEIRO", render_sidebar=False)
 is_admin = actor["perfil"] == "ENGENHEIRO_ADMIN"
+active_obra_id = get_active_obra_id()
 
 page_header(
-    "Comercial & Medições",
+    "Comercial e medições",
     "Gerencie contratos de obras, aprovações comerciais, medições de venda e faturamento.",
+    breadcrumb="Início / Controladoria / Comercial",
 )
 
-tab_contratos, tab_medicoes = st.tabs(["📑 Orçamentos & Contratos", "📊 Medições & Faturamento"])
+tab_contratos, tab_medicoes = st.tabs(["Orçamentos e contratos", "Medições e faturamento"])
 
 # ==============================================================================
 # ABA 1: ORÇAMENTOS & CONTRATOS
 # ==============================================================================
 with tab_contratos:
-    col_f1, _ = st.columns([2, 3])
+    col_f1, col_f2 = st.columns([2, 2.5])
     with col_f1:
         status_opts = ["TODOS", "ORCAMENTO", "EM_ANDAMENTO", "ATIVA", "PAUSADA", "CONCLUIDA", "CANCELADA"]
-        status_sel = st.selectbox("Filtrar por status da obra", options=status_opts, key="f2_contrato_status")
+        status_sel = st.selectbox("Situação da obra", options=status_opts, key="f2_contrato_status")
+    with col_f2:
+        busca_cont = st.text_input("Buscar contrato", placeholder="Buscar por obra ou cliente", key="f2_contrato_busca")
+
+    render_filter_chips(
+        {
+            "Situação": status_sel if status_sel != "TODOS" else "",
+            "Busca": busca_cont.strip(),
+        },
+        clear_button_key="f2_cont_clear",
+        reset_keys=("f2_contrato_status", "f2_contrato_busca"),
+    )
 
     try:
         contratos = comercial_service.listar_contratos_obras(
@@ -47,14 +70,24 @@ with tab_contratos:
             actor=actor,
         )
     except CanteraError as exc:
-        st.error(str(exc))
+        st.error(clean_msg(exc))
         contratos = []
+
+    if busca_cont.strip():
+        termo = busca_cont.strip().lower()
+        contratos = [
+            c
+            for c in contratos
+            if termo in str(c.get("nome", "")).lower()
+            or termo in str(c.get("cliente_nome", "")).lower()
+            or termo in str(c.get("id", ""))
+        ]
 
     if not contratos:
         empty_state(
             "Nenhum contrato encontrado",
-            "Cadastre uma obra em Cadastros & Planejamento ou ajuste o filtro de status.",
-            icon="📑",
+            "Cadastre uma obra em Cadastros e Obras ou ajuste os filtros acima.",
+            eyebrow="Contratos",
         )
     else:
         df_contratos = pd.DataFrame(
@@ -63,10 +96,10 @@ with tab_contratos:
                     "ID": c["id"],
                     "Obra": c["nome"],
                     "Cliente": c.get("cliente_nome") or f"#{c.get('cliente_id')}",
-                    "Status": c["status"],
-                    "Valor Contrato": float(c.get("valor_contrato") or 0),
+                    "Situação": c["status"],
+                    "Valor contrato": float(c.get("valor_contrato") or 0),
                     "Início": fmt_date(c.get("data_inicio")),
-                    "Prev. Fim": fmt_date(c.get("data_previsao_fim")),
+                    "Prev. término": fmt_date(c.get("data_previsao_fim")),
                 }
                 for c in contratos
             ]
@@ -77,35 +110,41 @@ with tab_contratos:
             hide_index=True,
             column_config={
                 "ID": st.column_config.NumberColumn("ID", width="small"),
-                "Valor Contrato": st.column_config.NumberColumn("Valor Contrato", format="R$ %.2f"),
+                "Valor contrato": st.column_config.NumberColumn("Valor contrato", format="R$ %.2f"),
             },
         )
 
         if is_admin:
             st.divider()
-            st.subheader("Ações Comerciais na Obra")
+            section_label("Ações comerciais na obra")
             obra_map = {f"#{c['id']} — {c['nome']} ({c['status']})": c for c in contratos}
-            obra_label = st.selectbox("Selecione a Obra", options=list(obra_map.keys()), key="f2_obra_acao")
+            obra_id_map = {lbl: int(c["id"]) for lbl, c in obra_map.items()}
+            obra_label = st.selectbox(
+                "Selecione a obra",
+                options=list(obra_map.keys()),
+                index=resolve_obra_default_index(obra_id_map, active_obra_id),
+                key="f2_obra_acao",
+            )
             obra_sel = obra_map[obra_label]
 
             c_act1, c_act2 = st.columns(2)
             with c_act1:
                 if obra_sel["status"] == "ORCAMENTO":
                     with st.form("form_aprovar_orcamento"):
-                        st.markdown("**Aprovar Orçamento Comercial (ORCAMENTO → EM_ANDAMENTO)**")
+                        st.markdown("**Aprovar orçamento comercial (ORCAMENTO -> EM_ANDAMENTO)**")
                         val_cont = st.number_input(
-                            "Valor do Contrato (R$) *",
+                            "Valor do contrato (R$) *",
                             min_value=0.01,
                             value=max(float(obra_sel.get("valor_contrato") or 1000.0), 0.01),
                             step=1000.0,
                             format="%.2f",
                         )
-                        dt_ini = st.date_input("Data de Início *", value=date.today())
-                        dt_fim = st.date_input("Previsão de Término", value=date.today())
-                        if st.form_submit_button("Aprovar Orçamento", type="primary"):
+                        dt_ini = st.date_input("Data de início *", value=date.today())
+                        dt_fim = st.date_input("Previsão de término", value=date.today())
+                        if st.form_submit_button("Aprovar orçamento", type="primary"):
                             run_action(
                                 comercial_service.aprovar_orcamento_obra,
-                                "Orçamento comercial aprovado!",
+                                "Orçamento comercial aprovado.",
                                 obra_id=obra_sel["id"],
                                 valor_contrato=Decimal(str(val_cont)),
                                 data_inicio=dt_ini,
@@ -113,19 +152,19 @@ with tab_contratos:
                                 actor=actor,
                             )
                 else:
-                    st.info(f"Obra está em `{obra_sel['status']}` (aprovação de orçamento disponível apenas para `ORCAMENTO`).")
+                    st.info(f"Obra em situação {obra_sel['status']} (aprovação de orçamento disponível apenas em ORCAMENTO).")
 
             with c_act2:
                 with st.form("form_status_obra"):
-                    st.markdown("**Alterar Status da Obra**")
+                    st.markdown("**Alterar situação da obra**")
                     novo_status = st.selectbox(
-                        "Novo Status",
+                        "Nova situação",
                         options=["EM_ANDAMENTO", "ATIVA", "PAUSADA", "CONCLUIDA", "CANCELADA"],
                     )
-                    if st.form_submit_button("Atualizar Status"):
+                    if st.form_submit_button("Atualizar situação"):
                         run_action(
                             comercial_service.alterar_status_obra,
-                            f"Status da obra atualizado para {novo_status}.",
+                            f"Situação da obra atualizada para {novo_status}.",
                             obra_id=obra_sel["id"],
                             novo_status=novo_status,
                             actor=actor,
@@ -138,23 +177,40 @@ with tab_medicoes:
     try:
         todas_obras = cadastros_service.listar_obras(actor=actor)
     except CanteraError as exc:
-        st.error(str(exc))
+        render_structured_error(
+            what=clean_msg(exc),
+            impact="Não foi possível carregar as obras para medição.",
+            action="Verifique suas permissões ou tente novamente.",
+        )
         todas_obras = []
 
     if not todas_obras:
-        empty_state("Nenhuma obra cadastrada", "Cadastre uma obra antes de lançar medições.", icon="📊")
+        empty_state(
+            "Nenhuma obra cadastrada",
+            "Cadastre uma obra em Cadastros e Obras antes de lançar medições.",
+            eyebrow="Medições",
+        )
         st.stop()
 
     obra_med_map = {f"#{o['id']} — {o['nome']} ({o['status']})": o for o in todas_obras}
-    col_m1, col_m2 = st.columns([3, 2])
+    obra_med_id_map = {lbl: int(o["id"]) for lbl, o in obra_med_map.items()}
+    col_m1, col_m2, col_m3 = st.columns([2.5, 1.5, 1.1])
     with col_m1:
-        obra_med_label = st.selectbox("Obra", options=list(obra_med_map.keys()), key="f2_med_obra")
+        obra_med_label = st.selectbox(
+            "Obra",
+            options=list(obra_med_map.keys()),
+            index=resolve_obra_default_index(obra_med_id_map, active_obra_id),
+            key="f2_med_obra",
+        )
     with col_m2:
         med_status_sel = st.selectbox(
-            "Status da Medição",
+            "Situação da medição",
             options=["TODAS", "RASCUNHO", "APROVADA", "FATURADA", "CANCELADA"],
             key="f2_med_status",
         )
+    with col_m3:
+        st.write("")
+        render_density_toggle("f2_med_density")
 
     obra_med = obra_med_map[obra_med_label]
 
@@ -166,38 +222,37 @@ with tab_medicoes:
             actor=actor,
         )
     except CanteraError as exc:
-        st.error(str(exc))
+        st.error(clean_msg(exc))
         st.stop()
 
-    # KPIs de Faturamento da Obra
     k1, k2, k3, k4 = st.columns(4)
     with k1:
         with st.container(border=True):
-            st.metric("Valor do Contrato", fmt_brl(resumo_fat.get("valor_contrato")))
+            st.metric("Valor do contrato", fmt_brl(resumo_fat.get("valor_contrato")))
     with k2:
         with st.container(border=True):
-            st.metric("Percentual Medido", fmt_pct(resumo_fat.get("percentual_medido_acumulado")))
+            st.metric("Percentual medido", fmt_pct(resumo_fat.get("percentual_medido_acumulado")))
     with k3:
         with st.container(border=True):
-            st.metric("Total Faturado", fmt_brl(resumo_fat.get("valor_faturado")))
+            st.metric("Total faturado", fmt_brl(resumo_fat.get("valor_faturado")))
     with k4:
         with st.container(border=True):
-            st.metric("Saldo Contratual", fmt_brl(resumo_fat.get("saldo_contratual")))
+            st.metric("Saldo contratual", fmt_brl(resumo_fat.get("saldo_contratual")))
 
     if is_admin:
-        with st.expander("➕ Nova Medição (Rascunho)", expanded=False):
+        with st.expander("Nova medição (rascunho)", expanded=False):
             with st.form("form_nova_medicao", clear_on_submit=True):
                 mc1, mc2 = st.columns(2)
                 with mc1:
-                    desc_med = st.text_input("Descrição da Medição *", placeholder="Ex.: Medição #01 — Fundação e Estrutura")
-                    pct_med = st.number_input("Percentual Medido (%) *", min_value=0.01, max_value=100.0, step=5.0, format="%.2f")
+                    desc_med = st.text_input("Descrição da medição *", placeholder="Ex.: Medição 01 — Fundação e Estrutura")
+                    pct_med = st.number_input("Percentual medido (%) *", min_value=0.01, max_value=100.0, step=5.0, format="%.2f")
                 with mc2:
-                    dt_med = st.date_input("Data da Medição *", value=date.today())
-                    dt_venc = st.date_input("Data de Vencimento *", value=date.today())
-                if st.form_submit_button("Criar Medição", type="primary"):
+                    dt_med = st.date_input("Data da medição *", value=date.today())
+                    dt_venc = st.date_input("Data de vencimento *", value=date.today())
+                if st.form_submit_button("Criar medição", type="primary"):
                     run_action(
                         comercial_service.criar_medicao,
-                        "Medição criada em RASCUNHO!",
+                        "Medição criada em rascunho.",
                         obra_id=obra_med["id"],
                         descricao=desc_med,
                         percentual_medido=Decimal(str(pct_med)),
@@ -206,11 +261,11 @@ with tab_medicoes:
                         actor=actor,
                     )
 
-    @st.dialog("Cancelar Medição")
+    @st.dialog("Cancelar medição")
     def _dialog_cancelar_medicao(med_id: int, desc: str) -> None:
-        st.warning(f"Deseja cancelar a medição **#{med_id} — {desc}**?")
-        st.caption("Se a medição já estiver FATURADA, a conta a receber pendente vinculada também será cancelada.")
-        if st.button("Confirmar Cancelamento", type="primary", use_container_width=True):
+        st.warning(f"Deseja cancelar a medição #{med_id} — {desc}?")
+        st.caption("Se a medição já estiver faturada, a conta a receber pendente vinculada também será cancelada.")
+        if st.button("Confirmar cancelamento", type="primary", use_container_width=True):
             run_action(
                 comercial_service.cancelar_medicao,
                 f"Medição #{med_id} cancelada.",
@@ -222,10 +277,11 @@ with tab_medicoes:
         empty_state(
             "Nenhuma medição registrada",
             "Crie uma nova medição em rascunho acima para iniciar o faturamento desta obra.",
-            icon="📊",
+            eyebrow="Medições",
         )
     else:
-        for m in medicoes:
+        med_page = paginate_records(medicoes, key="f2_med_list", page_size=10)
+        for m in med_page:
             with st.container(border=True):
                 hc1, hc2, hc3 = st.columns([4, 2, 1])
                 with hc1:
@@ -234,7 +290,9 @@ with tab_medicoes:
                         f"Medição: {fmt_date(m.get('data_medicao'))} • Vencimento: {fmt_date(m.get('data_vencimento'))}"
                     )
                 with hc2:
-                    st.markdown(f"**{fmt_brl(m.get('valor_medicao'))}** ({fmt_pct(m.get('percentual_medido'))})")
+                    render_html(
+                        num_html(fmt_brl(m.get("valor_medicao")), suffix=f" ({fmt_pct(m.get('percentual_medido'))})")
+                    )
                 with hc3:
                     render_badge(m["status"], map_status_variant(m["status"]))
 
@@ -242,19 +300,19 @@ with tab_medicoes:
                 status_m = m["status"]
                 with ac1:
                     if is_admin and status_m == "RASCUNHO":
-                        if st.button("Aprovar", key=f"f2_apr_{m['id']}", type="primary", use_container_width=True):
+                        if st.button("Aprovar medição", key=f"f2_apr_{m['id']}", type="primary", use_container_width=True):
                             run_action(
                                 comercial_service.aprovar_medicao,
-                                f"Medição #{m['id']} aprovada!",
+                                f"Medição #{m['id']} aprovada.",
                                 medicao_id=m["id"],
                                 actor=actor,
                             )
                 with ac2:
                     if status_m == "APROVADA":
-                        if st.button("Faturar (Gerar Receita)", key=f"f2_fat_{m['id']}", type="primary", use_container_width=True):
+                        if st.button("Faturar medição", key=f"f2_fat_{m['id']}", type="primary", use_container_width=True):
                             run_action(
                                 comercial_service.faturar_medicao,
-                                f"Medição #{m['id']} faturada e lançada no Financeiro!",
+                                f"Medição #{m['id']} faturada e lançada no financeiro.",
                                 medicao_id=m["id"],
                                 actor=actor,
                             )
