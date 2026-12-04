@@ -1,4 +1,4 @@
-"""F6 — Controladoria Financeira, Centro de Custo e Fluxo de Caixa Consolidado."""
+"""Controladoria Financeira, Centro de Custo e Fluxo de Caixa Consolidado."""
 
 from __future__ import annotations
 
@@ -13,34 +13,50 @@ from config.auth import require_roles
 from services import cadastros_service, financeiro_service
 from services.exceptions import CanteraError
 from ui.helpers import (
+    clean_msg,
     empty_state,
     fmt_brl,
     fmt_date,
+    get_active_obra_id,
     map_status_variant,
     page_header,
+    paginate_records,
+    num_html,
     render_badge,
+    render_html,
+    render_density_toggle,
+    render_filter_chips,
+    render_structured_error,
+    resolve_obra_default_index,
     run_action,
+    section_label,
 )
 
 actor = require_roles("ENGENHEIRO_ADMIN", "FINANCEIRO", render_sidebar=False)
+active_obra_id = get_active_obra_id()
 
 page_header(
-    "Financeiro & Controladoria",
-    "Contas a pagar/receber, resultado por centro de custo (obra) e fluxo de caixa consolidado (apenas natureza EXTERNO).",
+    "Financeiro e controladoria",
+    "Controle contas a pagar/receber, resultado por centro de custo e fluxo de caixa consolidado (apenas natureza EXTERNO).",
+    breadcrumb="Início / Controladoria / Financeiro",
 )
 
 try:
     obras = cadastros_service.listar_obras(actor=actor)
 except CanteraError as exc:
-    st.error(str(exc))
+    render_structured_error(
+        what=clean_msg(exc),
+        impact="Não foi possível carregar os centros de custo.",
+        action="Verifique suas permissões e tente novamente.",
+    )
     st.stop()
 
 tab_contas, tab_cc, tab_fluxo, tab_novo = st.tabs(
     [
-        "💳 Contas a Pagar / Receber",
-        "🏗️ Centro de Custo (Obra)",
-        "📈 Fluxo Consolidado (Empresa)",
-        "➕ Novo Lançamento Manual",
+        "Contas a pagar e receber",
+        "Centro de custo (Obra)",
+        "Fluxo consolidado (Empresa)",
+        "Novo lançamento manual",
     ]
 )
 
@@ -48,24 +64,24 @@ tab_contas, tab_cc, tab_fluxo, tab_novo = st.tabs(
 # ABA 1: CONTAS A PAGAR / RECEBER
 # ==============================================================================
 with tab_contas:
-    @st.dialog("Liquidar Título Financeiro")
+    @st.dialog("Liquidar título financeiro")
     def _dialog_liquidar(lanc: dict) -> None:
         st.markdown(f"**#{lanc['id']} — {lanc.get('descricao')}**")
         st.markdown(f"Valor: **{fmt_brl(lanc.get('valor'))}** ({lanc.get('tipo')})")
-        dt_pag = st.date_input("Data do Pagamento / Recebimento *", value=date.today(), key=f"dlg_liq_dt_{lanc['id']}")
-        if st.button("Confirmar Liquidação", type="primary", use_container_width=True):
+        dt_pag = st.date_input("Data do pagamento / recebimento *", value=date.today(), key=f"dlg_liq_dt_{lanc['id']}")
+        if st.button("Confirmar liquidação", type="primary", use_container_width=True):
             run_action(
                 financeiro_service.liquidar_lancamento,
-                f"Título #{lanc['id']} liquidado!",
+                f"Título #{lanc['id']} liquidado.",
                 lancamento_id=lanc["id"],
                 data_pagamento=dt_pag,
                 actor=actor,
             )
 
-    @st.dialog("Cancelar Lançamento Manual")
+    @st.dialog("Cancelar lançamento manual")
     def _dialog_cancelar_lanc(lanc_id: int, desc: str) -> None:
-        st.warning(f"Confirma o cancelamento do lançamento **#{lanc_id} — {desc}**?")
-        if st.button("Confirmar Cancelamento", type="primary", use_container_width=True):
+        st.warning(f"Confirma o cancelamento irreversível do lançamento #{lanc_id} — {desc}?")
+        if st.button("Confirmar cancelamento", type="primary", use_container_width=True):
             run_action(
                 financeiro_service.cancelar_lancamento_manual,
                 f"Lançamento #{lanc_id} cancelado.",
@@ -73,16 +89,42 @@ with tab_contas:
                 actor=actor,
             )
 
-    f1, f2, f3, f4 = st.columns(4)
-    obra_opts = {"TODAS": None} | {f"#{o['id']} — {o['nome']}": o["id"] for o in obras}
+    obra_opts = {"Todas as obras": None} | {f"#{o['id']} — {o['nome']}": int(o["id"]) for o in obras}
+    f1, f2, f3, f4, f5 = st.columns([2, 1.2, 1.2, 1.2, 1.1])
     with f1:
-        f_obra = st.selectbox("Obra", options=list(obra_opts.keys()), key="f6_obra")
+        f_obra = st.selectbox(
+            "Obra",
+            options=list(obra_opts.keys()),
+            index=resolve_obra_default_index(obra_opts, active_obra_id),
+            key="f6_obra",
+        )
     with f2:
         f_tipo = st.selectbox("Tipo", options=["TODOS", "PAGAR", "RECEBER"], key="f6_tipo")
     with f3:
         f_nat = st.selectbox("Natureza", options=["TODAS", "EXTERNO", "INTERNO"], key="f6_nat")
     with f4:
-        f_status = st.selectbox("Status", options=["PENDENTE", "TODOS", "PAGO", "CANCELADO"], key="f6_status")
+        f_status = st.selectbox("Situação", options=["PENDENTE", "TODOS", "PAGO", "CANCELADO"], key="f6_status")
+    with f5:
+        st.write("")
+        render_density_toggle("f6_density")
+
+    busca_fin = st.text_input(
+        "Buscar lançamento",
+        placeholder="Buscar por descrição, categoria ou obra",
+        key="f6_busca",
+    )
+
+    render_filter_chips(
+        {
+            "Obra": f_obra if obra_opts[f_obra] is not None else "",
+            "Tipo": f_tipo if f_tipo != "TODOS" else "",
+            "Natureza": f_nat if f_nat != "TODAS" else "",
+            "Situação": f_status if f_status != "PENDENTE" else "",
+            "Busca": busca_fin.strip(),
+        },
+        clear_button_key="f6_clear",
+        reset_keys=("f6_tipo", "f6_nat", "f6_status", "f6_busca"),
+    )
 
     try:
         lancamentos = financeiro_service.listar_lancamentos(
@@ -93,18 +135,30 @@ with tab_contas:
             actor=actor,
         )
     except CanteraError as exc:
-        st.error(str(exc))
+        st.error(clean_msg(exc))
         lancamentos = []
+
+    if busca_fin.strip():
+        termo_fin = busca_fin.strip().lower()
+        lancamentos = [
+            l
+            for l in lancamentos
+            if termo_fin in str(l.get("descricao", "")).lower()
+            or termo_fin in str(l.get("categoria", "")).lower()
+            or termo_fin in str(l.get("obra_nome", "")).lower()
+            or termo_fin in str(l.get("id", ""))
+        ]
 
     if not lancamentos:
         empty_state(
-            "Nenhum lançamento encontrado",
-            "Ajuste os filtros ou crie um novo lançamento manual.",
-            icon="💳",
+            "Nenhum lançamento corresponde aos filtros",
+            "Ajuste o filtro de obra, situação ou crie um novo lançamento manual na última aba.",
+            eyebrow="Contas",
         )
     else:
         hoje = date.today()
-        for l in lancamentos:
+        lancs_page = paginate_records(lancamentos, key="f6_lanc_list", page_size=12)
+        for l in lancs_page:
             dt_venc_raw = l.get("data_vencimento")
             if isinstance(dt_venc_raw, str):
                 try:
@@ -122,11 +176,11 @@ with tab_contas:
                 with c1:
                     st.markdown(f"**#{l['id']} • {l.get('descricao')}**")
                     st.caption(
-                        f"{l.get('tipo')} • {l.get('categoria')} • Obra: {l.get('obra_nome') or 'Corporativo (Sem Obra)'} • "
+                        f"{l.get('tipo')} • {l.get('categoria')} • Obra: {l.get('obra_nome') or 'Corporativo (Sem obra)'} • "
                         f"Vencimento: {fmt_date(dt_venc)}"
                     )
                 with c2:
-                    st.markdown(f"**{fmt_brl(l.get('valor'))}**")
+                    render_html(num_html(fmt_brl(l.get("valor"))))
                     render_badge(l.get("natureza", "EXTERNO"), map_status_variant(l.get("natureza")))
                 with c3:
                     if vencido:
@@ -137,7 +191,7 @@ with tab_contas:
                 if l["status"] == "PENDENTE":
                     b1, b2, _ = st.columns([1.4, 1.4, 2.5])
                     with b1:
-                        if st.button("Liquidar", key=f"f6_liq_{l['id']}", type="primary", use_container_width=True):
+                        if st.button("Liquidar título", key=f"f6_liq_{l['id']}", type="primary", use_container_width=True):
                             _dialog_liquidar(l)
                     with b2:
                         if not l.get("origem_tabela"):
@@ -149,32 +203,42 @@ with tab_contas:
 # ==============================================================================
 with tab_cc:
     if not obras:
-        empty_state("Nenhuma obra cadastrada", "Cadastre uma obra para visualizar seu centro de custo.", icon="🏗️")
+        empty_state(
+            "Nenhuma obra cadastrada",
+            "Cadastre uma obra em Cadastros e Obras para acompanhar o resultado do centro de custo.",
+            eyebrow="Centro de custo",
+        )
     else:
-        cc_map = {f"#{o['id']} — {o['nome']}": o["id"] for o in obras}
-        cc_lbl = st.selectbox("Selecione o Centro de Custo (Obra)", options=list(cc_map.keys()), key="f6_cc_obra")
+        cc_map = {f"#{o['id']} — {o['nome']}": int(o["id"]) for o in obras}
+        cc_lbl = st.selectbox(
+            "Selecione o centro de custo (Obra)",
+            options=list(cc_map.keys()),
+            index=resolve_obra_default_index(cc_map, active_obra_id),
+            key="f6_cc_obra",
+        )
         cc_id = cc_map[cc_lbl]
 
         try:
             res_obra = financeiro_service.obter_resultado_centro_custo_obra(cc_id, actor=actor)
             resumo_todas = financeiro_service.listar_resumo_todas_obras(actor=actor)
         except CanteraError as exc:
-            st.error(str(exc))
+            st.error(clean_msg(exc))
             res_obra, resumo_todas = {}, []
 
         k1, k2, k3 = st.columns(3)
         with k1:
             with st.container(border=True):
-                st.metric("Receitas da Obra", fmt_brl(res_obra.get("total_receitas")))
+                st.metric("Receitas da obra", fmt_brl(res_obra.get("total_receitas")))
         with k2:
             with st.container(border=True):
-                st.metric("Despesas da Obra", fmt_brl(res_obra.get("total_despesas")))
+                st.metric("Despesas da obra", fmt_brl(res_obra.get("total_despesas")))
         with k3:
             with st.container(border=True):
-                st.metric("Resultado Líquido (Obra)", fmt_brl(res_obra.get("resultado_liquido")))
+                st.metric("Resultado líquido (Obra)", fmt_brl(res_obra.get("resultado_liquido")))
 
         if resumo_todas:
-            st.subheader("Comparativo entre Centros de Custo")
+            st.write("")
+            section_label("Comparativo entre centros de custo")
             df_cc = pd.DataFrame(
                 [
                     {
@@ -202,34 +266,38 @@ with tab_cc:
 # ==============================================================================
 with tab_fluxo:
     st.info(
-        "Segregação Contábil Estrita (RN16): Transferências internas (`natureza = 'INTERNO'`) "
-        "têm efeito líquido zero e **não** entram no Fluxo de Caixa Consolidado da empresa."
+        "Segregação contábil estrita: transferências internas (natureza INTERNO) "
+        "têm efeito líquido zero e não entram no fluxo de caixa consolidado da empresa."
     )
-    regime = st.radio("Regime de Visualização", options=["COMPETENCIA", "CAIXA"], horizontal=True)
+    regime = st.radio("Regime de visualização", options=["COMPETENCIA", "CAIXA"], horizontal=True)
 
     try:
         fluxo = financeiro_service.obter_fluxo_caixa_consolidado(actor=actor)
         mensal = financeiro_service.listar_fluxo_mensal_consolidado(regime=regime, actor=actor)
     except CanteraError as exc:
-        st.error(str(exc))
+        st.error(clean_msg(exc))
         fluxo, mensal = {}, []
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
         with st.container(border=True):
-            st.metric("Entradas Realizadas", fmt_brl(fluxo.get("entradas_realizadas")))
+            st.metric("Entradas realizadas", fmt_brl(fluxo.get("entradas_realizadas")))
     with c2:
         with st.container(border=True):
-            st.metric("Saídas Realizadas", fmt_brl(fluxo.get("saidas_realizadas")))
+            st.metric("Saídas realizadas", fmt_brl(fluxo.get("saidas_realizadas")))
     with c3:
         with st.container(border=True):
-            st.metric("Saldo Realizado", fmt_brl(fluxo.get("saldo_realizado")))
+            st.metric("Saldo realizado", fmt_brl(fluxo.get("saldo_realizado")))
     with c4:
         with st.container(border=True):
-            st.metric("Saldo Projetado", fmt_brl(fluxo.get("saldo_projetado")))
+            st.metric("Saldo projetado", fmt_brl(fluxo.get("saldo_projetado")))
 
     if not mensal:
-        empty_state("Sem movimentação externa para o gráfico mensal", "Liquide ou crie lançamentos externos.", icon="📈")
+        empty_state(
+            "Sem movimentação externa no fluxo mensal",
+            "Liquide títulos ou crie lançamentos externos para visualizar a série mensal.",
+            eyebrow="Fluxo consolidado",
+        )
     else:
         df_m = pd.DataFrame(
             [
@@ -247,10 +315,17 @@ with tab_fluxo:
             x="Mês",
             y=["Entradas", "Saídas"],
             barmode="group",
-            title=f"Fluxo Mensal Consolidado ({regime})",
-            color_discrete_map={"Entradas": "#16A34A", "Saídas": "#DC2626"},
+            title=f"Fluxo mensal consolidado ({regime})",
+            color_discrete_map={"Entradas": "#287A52", "Saídas": "#B53A3A"},
         )
-        fig.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", margin=dict(t=40, b=20, l=20, r=20))
+        fig.update_layout(
+            plot_bgcolor="#FFFFFF",
+            paper_bgcolor="#FFFFFF",
+            font=dict(family="Inter", color="#637080"),
+            margin=dict(t=40, b=20, l=20, r=20),
+            legend_title_text="",
+        )
+        fig.update_yaxes(gridcolor="#DCE2E8", tickprefix="R$ ")
         st.plotly_chart(fig, use_container_width=True)
 
 # ==============================================================================
@@ -258,10 +333,14 @@ with tab_fluxo:
 # ==============================================================================
 with tab_novo:
     with st.form("form_lancamento_manual", clear_on_submit=True):
-        obra_lanc_opts = {"Corporativo (Sem Obra)": None} | {f"#{o['id']} — {o['nome']}": o["id"] for o in obras}
+        obra_lanc_opts = {"Corporativo (Sem obra)": None} | {f"#{o['id']} — {o['nome']}": int(o["id"]) for o in obras}
         lc1, lc2, lc3 = st.columns(3)
         with lc1:
-            l_obra = st.selectbox("Centro de Custo", options=list(obra_lanc_opts.keys()))
+            l_obra = st.selectbox(
+                "Centro de custo",
+                options=list(obra_lanc_opts.keys()),
+                index=resolve_obra_default_index(obra_lanc_opts, active_obra_id),
+            )
             l_tipo = st.selectbox("Tipo *", options=["PAGAR", "RECEBER"])
             l_cat = st.selectbox(
                 "Categoria *",
@@ -271,15 +350,15 @@ with tab_novo:
             l_desc = st.text_input("Descrição *")
             l_val = st.number_input("Valor (R$) *", min_value=0.01, value=100.0, step=50.0, format="%.2f")
         with lc3:
-            l_comp = st.date_input("Data de Competência *", value=date.today())
-            l_venc = st.date_input("Data de Vencimento *", value=date.today())
+            l_comp = st.date_input("Data de competência *", value=date.today())
+            l_venc = st.date_input("Data de vencimento *", value=date.today())
             l_liq = st.checkbox("Liquidar imediatamente?", value=False)
-            l_pag = st.date_input("Data de Pagamento (se liquidado)", value=date.today())
+            l_pag = st.date_input("Data de pagamento (se liquidado)", value=date.today())
 
-        if st.form_submit_button("Salvar Lançamento Manual", type="primary"):
+        if st.form_submit_button("Criar lançamento financeiro", type="primary"):
             run_action(
                 financeiro_service.criar_lancamento_manual,
-                "Lançamento financeiro criado com sucesso!",
+                "Lançamento financeiro criado com sucesso.",
                 obra_id=obra_lanc_opts[l_obra],
                 tipo=l_tipo,
                 categoria=l_cat,

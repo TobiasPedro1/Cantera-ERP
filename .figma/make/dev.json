@@ -1,0 +1,4 @@
+{
+  "installOn": ["requirements.txt"],
+  "restartOn": [".streamlit/config.toml"]
+}

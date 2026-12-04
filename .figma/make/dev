@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Keep CORS protection enabled while allowing the exact supervised preview origin.
+if [[ -n "${FIGMA_PUBLIC_URL:-}" ]]; then
+  export STREAMLIT_SERVER_CORS_ALLOWED_ORIGINS="$FIGMA_PUBLIC_URL"
+fi
+
+exec streamlit run app.py \
+  --server.address 0.0.0.0 \
+  --server.port "$PORT" \
+  --server.headless true \
+  --browser.gatherUsageStats false
