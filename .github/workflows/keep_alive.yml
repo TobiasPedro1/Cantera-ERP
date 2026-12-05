@@ -18,16 +18,32 @@ jobs:
           python3 -m pip install --quiet psycopg2-binary
           python3 - << 'EOF'
           import os
+          import sys
+
           import psycopg2
 
-          conn = psycopg2.connect(os.environ["DATABASE_URL"])
-          with conn.cursor() as cur:
-              cur.execute("SELECT 1;")
-              print("Supabase OK:", cur.fetchone())
-          conn.close()
+          dsn = os.environ["DATABASE_URL"].strip()
+          # O driver puro do psycopg2 não aceita o prefixo de SQLAlchemy ("+psycopg2").
+          for prefixo in ("postgresql+psycopg2://", "postgres+psycopg2://", "postgresql+psycopg://"):
+              if dsn.startswith(prefixo):
+                  dsn = "postgresql://" + dsn[len(prefixo):]
+
+          try:
+              conn = psycopg2.connect(dsn, connect_timeout=20)
+              with conn.cursor() as cur:
+                  cur.execute("SELECT 1;")
+                  print("Supabase OK:", cur.fetchone())
+              conn.close()
+          except Exception as exc:
+              # Nunca imprime a mensagem original: ela pode conter a string de conexão com a senha.
+              print(f"Falha ao conectar no Supabase ({type(exc).__name__}). Detalhes omitidos por segurança.")
+              sys.exit(1)
           EOF
 
-      - name: Ping na Aplicação Streamlit
+      - name: Acordar a aplicação Streamlit (navegador headless)
+        # Um simples curl não conta como atividade: o Streamlit Community Cloud só considera
+        # acessos que abrem a página de verdade (websocket). Por isso usamos um navegador.
+        if: always()
         env:
           APP_URL: ${{ secrets.STREAMLIT_APP_URL }}
         run: |
@@ -35,5 +51,26 @@ jobs:
             echo "STREAMLIT_APP_URL ainda não configurada; pulando ping do Streamlit."
             exit 0
           fi
-          curl -fsSL -o /dev/null -w "Streamlit HTTP %{http_code}\n" "$APP_URL"
-          curl -fsSL -o /dev/null -w "Streamlit Health %{http_code}\n" "${APP_URL%/}/_stcore/health"
+          python3 -m pip install --quiet playwright
+          python3 -m playwright install --with-deps chromium
+          python3 - << 'EOF'
+          import os
+
+          from playwright.sync_api import sync_playwright
+
+          url = os.environ["APP_URL"].strip()
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page()
+              page.goto(url, wait_until="domcontentloaded", timeout=60000)
+              page.wait_for_timeout(8000)
+              botao = page.get_by_role("button", name="Yes, get this app back up!")
+              if botao.count():
+                  print("App estava hibernado; solicitando que volte a rodar...")
+                  botao.first.click()
+                  page.wait_for_timeout(90000)
+              else:
+                  page.wait_for_timeout(20000)
+              print("Página aberta. Título:", page.title())
+              browser.close()
+          EOF
