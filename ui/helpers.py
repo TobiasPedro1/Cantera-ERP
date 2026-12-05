@@ -356,6 +356,8 @@ def map_status_variant(status: str | None) -> str:
         "APROVADO",
         "APROVADA",
         "APROVADA_PARCIAL",
+        "APROVADA_COMPRA",
+        "LIQUIDADO",
         "RECEBIDO",
         "PAGO",
         "RECEBIDO_COMERCIAL",
