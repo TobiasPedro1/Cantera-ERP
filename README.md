@@ -65,9 +65,9 @@ Cantera-ERP/
 | `FINANCEIRO` | Visão Geral, Cadastros, Comercial & Medições, Compras & Requisições, Estoque & Transferências e Financeiro. |
 
 > **Como funciona a atribuição de perfil no login Google:**
-> - Ao fazer login pela primeira vez, qualquer conta Google é registrada na tabela `usuarios`.
-> - Se o e-mail estiver listado em `[app].admin_emails` no `secrets.toml`, o usuário recebe o perfil `ENGENHEIRO_ADMIN`.
-> - Caso contrário, o usuário entra inicialmente como `ENCARREGADO` (podendo ter o perfil ajustado no banco ou pela administração).
+> - **O acesso é restrito por lista.** Só entra quem estiver em `[app].admin_emails`, em `[app].allowed_emails`, em um domínio de `[app].allowed_domains`, ou já cadastrado na tabela `usuarios`. Qualquer outra conta Google vê "acesso não autorizado" e nada é gravado no banco.
+> - Se o e-mail estiver em `[app].admin_emails`, o usuário recebe o perfil `ENGENHEIRO_ADMIN`.
+> - Os demais liberados entram como `ENCARREGADO` (perfil ajustável pela administração).
 
 ---
 
@@ -136,6 +136,8 @@ server_metadata_url = "https://accounts.google.com/.well-known/openid-configurat
 
 [app]
 admin_emails = ["seu.email@gmail.com"]
+allowed_emails = []   # contas liberadas como ENCARREGADO
+allowed_domains = []  # domínios liberados (opcional), ex.: ["ufape.edu.br"]
 ```
 
 > **Importante:** nunca faça commit do arquivo `.streamlit/secrets.toml` (ele já está listado no `.gitignore`).

@@ -8,6 +8,7 @@ from typing import Any
 import streamlit as st
 
 from config.database import fetch_one
+from services import auth_service
 from ui.helpers import ACTIVE_OBRA_KEY, get_active_obra_id, render_html, set_active_obra_id
 
 PERFIS_VALIDOS = ("ENGENHEIRO_ADMIN", "ENCARREGADO", "FINANCEIRO")
@@ -38,18 +39,40 @@ def _get_environment_label() -> str:
     return "Operação"
 
 
+def _get_app_list(key: str) -> list[str]:
+    try:
+        values = st.secrets.get("app", {}).get(key, [])
+        return [str(v) for v in values]
+    except Exception:
+        return []
+
+
 def _get_admin_emails() -> set[str]:
-    emails = st.secrets.get("app", {}).get("admin_emails", [])
-    return {e.strip().lower() for e in emails}
+    return {e.strip().lower() for e in _get_app_list("admin_emails")}
+
+
+class AcessoNaoAutorizado(Exception):
+    """Conta Google fora da lista de acesso do sistema."""
 
 
 def _sync_usuario_google(email: str, nome: str) -> dict[str, Any]:
     """
+    Libera apenas e-mails da lista de acesso (admin_emails, allowed_emails, allowed_domains)
+    ou já cadastrados em `usuarios`; os demais levantam AcessoNaoAutorizado.
     Insere o usuário na tabela `usuarios` no primeiro login ou atualiza o nome.
     Se o e-mail estiver em secrets[app.admin_emails], garante perfil ENGENHEIRO_ADMIN.
     """
     email_norm = email.strip().lower()
     is_admin = email_norm in _get_admin_emails()
+    cadastrado = auth_service.obter_usuario_por_email(email_norm) is not None
+    if not auth_service.email_tem_acesso(
+        email_norm,
+        admin_emails=_get_app_list("admin_emails"),
+        allowed_emails=_get_app_list("allowed_emails"),
+        allowed_domains=_get_app_list("allowed_domains"),
+        usuario_cadastrado=cadastrado,
+    ):
+        raise AcessoNaoAutorizado(email_norm)
     perfil_inicial = "ENGENHEIRO_ADMIN" if is_admin else "ENCARREGADO"
 
     query = """
@@ -110,7 +133,7 @@ def require_auth(render_sidebar: bool = True) -> dict[str, Any]:
                 disabled=not auth_configured,
             )
             if auth_configured:
-                st.caption("Acesso restrito a contas corporativas autorizadas pela organização.")
+                st.caption("Acesso restrito a contas autorizadas pela organização.")
             else:
                 st.info(
                     "Autenticação Google ainda não configurada neste ambiente. "
@@ -123,7 +146,15 @@ def require_auth(render_sidebar: bool = True) -> dict[str, Any]:
 
     cached = st.session_state.get("usuario_db")
     if not cached or cached.get("email") != email.strip().lower():
-        cached = _sync_usuario_google(email=email, nome=nome)
+        if getattr(st.user, "email_verified", True) is False:
+            _render_acesso_negado("O e-mail desta conta Google não está verificado.")
+        try:
+            cached = _sync_usuario_google(email=email, nome=nome)
+        except AcessoNaoAutorizado:
+            _render_acesso_negado(
+                f"A conta {email} não está autorizada a acessar o Cantera ERP. "
+                "Solicite a liberação ao engenheiro responsável."
+            )
         st.session_state["usuario_db"] = cached
         st.session_state["perfil_simulado"] = cached["perfil"]
 
@@ -137,6 +168,19 @@ def require_auth(render_sidebar: bool = True) -> dict[str, Any]:
         render_sidebar_context(user)
         render_sidebar_user_panel(user)
     return user
+
+
+def _render_acesso_negado(mensagem: str) -> None:
+    """Exibe a tela de acesso negado com opção de sair e interrompe a execução da página."""
+    st.markdown(
+        '<style>[data-testid="stSidebar"] { display: none; }</style>',
+        unsafe_allow_html=True,
+    )
+    _, col_c, _ = st.columns([1, 1.6, 1])
+    with col_c:
+        st.error(mensagem)
+        st.button("Sair e usar outra conta", on_click=_logout, use_container_width=True)
+    st.stop()
 
 
 def _logout() -> None:

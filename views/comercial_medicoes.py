@@ -50,7 +50,7 @@ tab_contratos, tab_medicoes = st.tabs(["Orçamentos e contratos", "Medições e 
 with tab_contratos:
     col_f1, col_f2 = st.columns([2, 2.5])
     with col_f1:
-        status_opts = ["TODOS", "ORCAMENTO", "EM_ANDAMENTO", "ATIVA", "PAUSADA", "CONCLUIDA", "CANCELADA"]
+        status_opts = ["TODOS", "ORCAMENTO", "EM_ANDAMENTO", "PAUSADA", "CONCLUIDA", "CANCELADA"]
         status_sel = st.selectbox("Situação da obra", options=status_opts, key="f2_contrato_status")
     with col_f2:
         busca_cont = st.text_input("Buscar contrato", placeholder="Buscar por obra ou cliente", key="f2_contrato_busca")
@@ -159,7 +159,7 @@ with tab_contratos:
                     st.markdown("**Alterar situação da obra**")
                     novo_status = st.selectbox(
                         "Nova situação",
-                        options=["EM_ANDAMENTO", "ATIVA", "PAUSADA", "CONCLUIDA", "CANCELADA"],
+                        options=["EM_ANDAMENTO", "PAUSADA", "CONCLUIDA", "CANCELADA"],
                     )
                     if st.form_submit_button("Atualizar situação"):
                         run_action(

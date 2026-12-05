@@ -285,10 +285,9 @@ with tabs[2]:
                 "TODOS",
                 "ENTRADA_COMPRA",
                 "SAIDA_CONSUMO",
-                "TRANSFERENCIA_ENTRADA",
-                "TRANSFERENCIA_SAIDA",
-                "AJUSTE_ENTRADA",
-                "AJUSTE_SAIDA",
+                "ENTRADA_TRANSFERENCIA",
+                "SAIDA_TRANSFERENCIA",
+                "AJUSTE_INVENTARIO",
             ],
             key="f4_mov_tipo",
         )

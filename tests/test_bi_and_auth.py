@@ -51,3 +51,25 @@ def test_bi_service(actor_admin):
     abc = bi_service.obter_curva_abc_insumos()
     assert len(abc) >= 1
     assert abc[0]["codigo_sku"] == "CIM-BI"
+
+
+def test_email_tem_acesso_lista_de_acesso():
+    cfg = dict(
+        admin_emails=["Admin@Obra.com"],
+        allowed_emails=["  fulano@gmail.com "],
+        allowed_domains=["@ufape.edu.br"],
+    )
+    # liberados: admin, e-mail permitido e domínio permitido (sem diferenciar maiúsculas)
+    assert auth_service.email_tem_acesso("admin@obra.com", **cfg)
+    assert auth_service.email_tem_acesso("FULANO@gmail.com", **cfg)
+    assert auth_service.email_tem_acesso("aluno@ufape.edu.br", **cfg)
+    # negados: qualquer outra conta Google
+    assert not auth_service.email_tem_acesso("intruso@gmail.com", **cfg)
+    assert not auth_service.email_tem_acesso("x@fake-ufape.edu.br", **cfg)
+    assert not auth_service.email_tem_acesso("x@ufape.edu.br.evil.com", **cfg)
+    # sem lista configurada, ninguém entra (nega por padrão)
+    assert not auth_service.email_tem_acesso("qualquer@gmail.com")
+    assert not auth_service.email_tem_acesso("")
+    assert not auth_service.email_tem_acesso("sem-arroba")
+    # usuário já cadastrado por um administrador entra mesmo fora da lista
+    assert auth_service.email_tem_acesso("cadastrado@gmail.com", usuario_cadastrado=True)

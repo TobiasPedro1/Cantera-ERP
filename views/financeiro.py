@@ -32,6 +32,8 @@ from ui.helpers import (
     section_label,
 )
 
+_TIPO_LABEL = {"TODOS": "Todos", "DESPESA": "A pagar (despesa)", "RECEITA": "A receber (receita)"}
+
 actor = require_roles("ENGENHEIRO_ADMIN", "FINANCEIRO", render_sidebar=False)
 active_obra_id = get_active_obra_id()
 
@@ -99,11 +101,16 @@ with tab_contas:
             key="f6_obra",
         )
     with f2:
-        f_tipo = st.selectbox("Tipo", options=["TODOS", "PAGAR", "RECEBER"], key="f6_tipo")
+        f_tipo = st.selectbox(
+            "Tipo",
+            options=["TODOS", "DESPESA", "RECEITA"],
+            format_func=lambda t: _TIPO_LABEL.get(t, t),
+            key="f6_tipo",
+        )
     with f3:
         f_nat = st.selectbox("Natureza", options=["TODAS", "EXTERNO", "INTERNO"], key="f6_nat")
     with f4:
-        f_status = st.selectbox("Situação", options=["PENDENTE", "TODOS", "PAGO", "CANCELADO"], key="f6_status")
+        f_status = st.selectbox("Situação", options=["PENDENTE", "TODOS", "LIQUIDADO", "CANCELADO"], key="f6_status")
     with f5:
         st.write("")
         render_density_toggle("f6_density")
@@ -117,7 +124,7 @@ with tab_contas:
     render_filter_chips(
         {
             "Obra": f_obra if obra_opts[f_obra] is not None else "",
-            "Tipo": f_tipo if f_tipo != "TODOS" else "",
+            "Tipo": _TIPO_LABEL[f_tipo] if f_tipo != "TODOS" else "",
             "Natureza": f_nat if f_nat != "TODAS" else "",
             "Situação": f_status if f_status != "PENDENTE" else "",
             "Busca": busca_fin.strip(),
@@ -341,10 +348,14 @@ with tab_novo:
                 options=list(obra_lanc_opts.keys()),
                 index=resolve_obra_default_index(obra_lanc_opts, active_obra_id),
             )
-            l_tipo = st.selectbox("Tipo *", options=["PAGAR", "RECEBER"])
+            l_tipo = st.selectbox(
+                "Tipo *",
+                options=["DESPESA", "RECEITA"],
+                format_func=lambda t: _TIPO_LABEL.get(t, t),
+            )
             l_cat = st.selectbox(
                 "Categoria *",
-                options=["DESPESA_ADMIN", "COMPRA_MATERIAL", "MAO_DE_OBRA", "MEDICAO_RECEITA", "OUTROS"],
+                options=["DESPESA_ADMIN", "COMPRA_MATERIAL", "MAO_DE_OBRA", "MEDICAO_CLIENTE", "OUTROS"],
             )
         with lc2:
             l_desc = st.text_input("Descrição *")

@@ -288,7 +288,7 @@ if is_admin:
         with cf2:
             req_status = st.selectbox(
                 "Situação",
-                options=["PENDENTE", "TODAS", "APROVADA", "APROVADA_PARCIAL", "ATENDIDA_TRANSFERENCIA", "REJEITADA"],
+                options=["PENDENTE", "TODAS", "APROVADA_COMPRA", "ATENDIDA_TRANSFERENCIA", "REJEITADA"],
                 key="f3_fila_status",
             )
         with cf3:
